@@ -9,7 +9,7 @@ use image::{DynamicImage, ImageFormat};
 use indexmap::IndexMap;
 use serde::{Deserialize, Serialize};
 
-use crate::{MessageContent, NormalRequest, RequestMessage, VideoInput};
+use crate::{AudioInput, MessageContent, NormalRequest, RequestMessage, VideoInput};
 
 const MAX_SESSIONS: usize = 128;
 const SESSION_TTL: Duration = Duration::from_secs(30 * 60);
@@ -18,9 +18,16 @@ const SESSION_TTL: Duration = Duration::from_secs(30 * 60);
 #[derive(Clone)]
 pub struct AgenticSessionEntry {
     pub messages: Vec<IndexMap<String, MessageContent>>,
-    /// Positional with `messages`.
+    /// images = [user_images[..user_image_count], tool_images[user_image_count..]]
     pub images: Vec<DynamicImage>,
     pub videos: Vec<VideoInput>,
+    pub audios: Vec<AudioInput>,
+    /// How many entries at the start of `images` came from the user (rest are tool-generated).
+    pub user_image_count: usize,
+    /// How many entries at the start of `videos` came from the user.
+    pub user_video_count: usize,
+    /// How many entries at the start of `audios` came from the user (tools never generate audio).
+    pub user_audio_count: usize,
     last_accessed: Instant,
 }
 
@@ -155,7 +162,15 @@ impl AgenticSessionStore {
             Some(i) => entry.messages[..=i].to_vec(),
             None => entry.messages.clone(),
         };
-        let forked = AgenticSessionEntry::new(messages, entry.images.clone(), entry.videos.clone());
+        let forked = AgenticSessionEntry::new(
+            messages,
+            entry.images.clone(),
+            entry.videos.clone(),
+            entry.audios.clone(),
+            entry.user_image_count,
+            entry.user_video_count,
+            entry.user_audio_count,
+        );
         self.save(dest, forked);
         Ok(())
     }
@@ -189,11 +204,19 @@ impl AgenticSessionEntry {
         messages: Vec<IndexMap<String, MessageContent>>,
         images: Vec<DynamicImage>,
         videos: Vec<VideoInput>,
+        audios: Vec<AudioInput>,
+        user_image_count: usize,
+        user_video_count: usize,
+        user_audio_count: usize,
     ) -> Self {
         Self {
             messages,
             images,
             videos,
+            audios,
+            user_image_count,
+            user_video_count,
+            user_audio_count,
             last_accessed: Instant::now(),
         }
     }
@@ -287,15 +310,40 @@ pub fn splice_session_into_request(request: &mut NormalRequest, entry: &AgenticS
 
     *incoming = result;
 
-    if !entry.images.is_empty() || !entry.videos.is_empty() {
+    if !entry.images.is_empty() || !entry.videos.is_empty() || !entry.audios.is_empty() {
         super::agentic_loop::upgrade_to_multimodal(request);
+
+        // Split stored media at the user/tool boundary.
+        let tool_images = &entry.images[entry.user_image_count.min(entry.images.len())..];
+        let tool_videos = &entry.videos[entry.user_video_count.min(entry.videos.len())..];
+
         if !entry.images.is_empty() {
             let req_images = super::agentic_loop::get_images_mut(request);
-            *req_images = entry.images.clone();
+            if req_images.is_empty() {
+                // Text-only follow-up: restore all stored images (user + tool).
+                *req_images = entry.images.clone();
+            } else {
+                // Incoming has user images: keep them, append tool-generated ones.
+                req_images.extend_from_slice(tool_images);
+            }
         }
+
         if !entry.videos.is_empty() {
             let req_videos = super::agentic_loop::get_videos_mut(request);
-            *req_videos = entry.videos.clone();
+            if req_videos.is_empty() {
+                *req_videos = entry.videos.clone();
+            } else {
+                req_videos.extend_from_slice(tool_videos);
+            }
+        }
+
+        if !entry.audios.is_empty() {
+            let req_audios = super::agentic_loop::get_audios_mut(request);
+            if req_audios.is_empty() {
+                // Text-only follow-up: restore stored audios.
+                *req_audios = entry.audios.clone();
+            }
+            // If incoming has audios, they are the ground truth — tools never generate audio.
         }
     }
 }
@@ -311,8 +359,17 @@ pub struct SerializedSession {
     #[serde(default)]
     pub videos: Vec<SerializedVideo>,
     #[serde(default)]
+    pub audios: Vec<SerializedAudio>,
+    #[serde(default)]
     #[cfg_attr(feature = "utoipa", schema(value_type = Vec<serde_json::Value>))]
     pub files: Vec<crate::files::File>,
+    /// None in legacy sessions: treated as all-user (tool_count = 0).
+    #[serde(default)]
+    pub user_image_count: Option<usize>,
+    #[serde(default)]
+    pub user_video_count: Option<usize>,
+    #[serde(default)]
+    pub user_audio_count: Option<usize>,
 }
 
 #[derive(Debug, Clone, Serialize, Deserialize)]
@@ -322,6 +379,15 @@ pub struct SerializedVideo {
     pub frames: Vec<String>,
     pub total_num_frames: usize,
     pub sampled_indices: Vec<usize>,
+}
+
+/// Audio serialized as base64 little-endian f32 PCM samples.
+#[derive(Debug, Clone, Serialize, Deserialize)]
+#[cfg_attr(feature = "utoipa", derive(utoipa::ToSchema))]
+pub struct SerializedAudio {
+    pub sample_rate: u32,
+    pub channels: u16,
+    pub samples: String,
 }
 
 impl SerializedSession {
@@ -338,11 +404,21 @@ impl SerializedSession {
             .map(SerializedVideo::from_video)
             .collect::<Result<Vec<_>>>()?;
 
+        let audios = entry
+            .audios
+            .iter()
+            .map(SerializedAudio::from_audio)
+            .collect();
+
         Ok(Self {
             messages: entry.messages.clone(),
             images,
             videos,
+            audios,
             files: Vec::new(),
+            user_image_count: Some(entry.user_image_count),
+            user_video_count: Some(entry.user_video_count),
+            user_audio_count: Some(entry.user_audio_count),
         })
     }
 
@@ -359,10 +435,24 @@ impl SerializedSession {
             .map(SerializedVideo::into_video)
             .collect::<Result<Vec<_>>>()?;
 
+        let audios = self
+            .audios
+            .into_iter()
+            .map(SerializedAudio::into_audio)
+            .collect::<Result<Vec<_>>>()?;
+
+        let n_img = images.len();
+        let n_vid = videos.len();
+        let n_aud = audios.len();
         Ok(AgenticSessionEntry {
             messages: self.messages,
             images,
             videos,
+            audios,
+            // Legacy sessions (no counts): conservatively assume all media are user-provided.
+            user_image_count: self.user_image_count.unwrap_or(n_img),
+            user_video_count: self.user_video_count.unwrap_or(n_vid),
+            user_audio_count: self.user_audio_count.unwrap_or(n_aud),
             last_accessed: Instant::now(),
         })
     }
@@ -395,6 +485,284 @@ impl SerializedVideo {
             total_num_frames: self.total_num_frames,
             sampled_indices: self.sampled_indices,
         })
+    }
+}
+
+impl SerializedAudio {
+    fn from_audio(audio: &AudioInput) -> Self {
+        let bytes: Vec<u8> = audio.samples.iter().flat_map(|s| s.to_le_bytes()).collect();
+        Self {
+            sample_rate: audio.sample_rate,
+            channels: audio.channels,
+            samples: BASE64.encode(&bytes),
+        }
+    }
+
+    fn into_audio(self) -> Result<AudioInput> {
+        let bytes = BASE64
+            .decode(&self.samples)
+            .context("base64 decoding audio")?;
+        let samples = bytes
+            .chunks_exact(4)
+            .map(|c| f32::from_le_bytes([c[0], c[1], c[2], c[3]]))
+            .collect();
+        Ok(AudioInput {
+            samples,
+            sample_rate: self.sample_rate,
+            channels: self.channels,
+        })
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use crate::{
+        sampler::SamplingParams, AudioInput, NormalRequest, RequestMessage, Response, VideoInput,
+    };
+    use image::{Rgb, RgbImage};
+    use tokio::sync::mpsc;
+
+    fn audio(sample_rate: u32) -> AudioInput {
+        AudioInput {
+            samples: vec![0.0],
+            sample_rate,
+            channels: 1,
+        }
+    }
+
+    fn image_rgb(r: u8, g: u8, b: u8) -> DynamicImage {
+        let mut img = RgbImage::new(1, 1);
+        img.put_pixel(0, 0, Rgb([r, g, b]));
+        DynamicImage::ImageRgb8(img)
+    }
+
+    fn video(r: u8) -> VideoInput {
+        VideoInput {
+            frames: vec![image_rgb(r, 0, 0)],
+            fps: 1.0,
+            total_num_frames: 1,
+            sampled_indices: vec![0],
+        }
+    }
+
+    fn sampling() -> SamplingParams {
+        SamplingParams {
+            temperature: None,
+            top_k: None,
+            top_p: None,
+            min_p: None,
+            top_n_logprobs: 0,
+            frequency_penalty: None,
+            presence_penalty: None,
+            repetition_penalty: None,
+            stop_toks: None,
+            max_len: None,
+            logits_bias: None,
+            n_choices: 1,
+            dry_params: None,
+        }
+    }
+
+    fn req(
+        images: Vec<DynamicImage>,
+        audios: Vec<AudioInput>,
+        videos: Vec<VideoInput>,
+    ) -> NormalRequest {
+        let (tx, _) = mpsc::channel::<Response>(1);
+        NormalRequest::new_simple(
+            RequestMessage::MultimodalChat {
+                images,
+                audios,
+                videos,
+                messages: vec![],
+                enable_thinking: None,
+                reasoning_effort: None,
+            },
+            sampling(),
+            tx,
+            0,
+            None,
+            None,
+        )
+    }
+
+    fn entry(
+        images: Vec<DynamicImage>,
+        audios: Vec<AudioInput>,
+        videos: Vec<VideoInput>,
+        user_image_count: usize,
+        user_video_count: usize,
+        user_audio_count: usize,
+    ) -> AgenticSessionEntry {
+        AgenticSessionEntry::new(
+            vec![],
+            images,
+            videos,
+            audios,
+            user_image_count,
+            user_video_count,
+            user_audio_count,
+        )
+    }
+
+    fn get_audios(r: &NormalRequest) -> &Vec<AudioInput> {
+        match &r.messages {
+            RequestMessage::MultimodalChat { audios, .. } => audios,
+            _ => panic!("not multimodal"),
+        }
+    }
+
+    fn get_images(r: &NormalRequest) -> &Vec<DynamicImage> {
+        match &r.messages {
+            RequestMessage::MultimodalChat { images, .. } => images,
+            _ => panic!("not multimodal"),
+        }
+    }
+
+    fn get_videos(r: &NormalRequest) -> &Vec<VideoInput> {
+        match &r.messages {
+            RequestMessage::MultimodalChat { videos, .. } => videos,
+            _ => panic!("not multimodal"),
+        }
+    }
+
+    fn px(img: &DynamicImage) -> [u8; 3] {
+        img.to_rgb8().get_pixel(0, 0).0
+    }
+
+    // ---- Audio ----
+
+    #[test]
+    fn audio_accumulated_keeps_incoming() {
+        // CLI accumulates [a1, a2] on turn 2; session only has [a1] from turn 1.
+        // Expected: incoming list [a1, a2] is preserved unchanged.
+        let e = entry(vec![], vec![audio(16000)], vec![], 0, 0, 1);
+        let mut r = req(vec![], vec![audio(16000), audio(44100)], vec![]);
+        splice_session_into_request(&mut r, &e);
+        let a = get_audios(&r);
+        assert_eq!(a.len(), 2);
+        assert_eq!(a[0].sample_rate, 16000);
+        assert_eq!(a[1].sample_rate, 44100);
+    }
+
+    #[test]
+    fn audio_different_file_same_count_keeps_incoming() {
+        // Same count but different file — the fragile case the old length check missed.
+        let e = entry(vec![], vec![audio(16000)], vec![], 0, 0, 1);
+        let mut r = req(vec![], vec![audio(44100)], vec![]);
+        splice_session_into_request(&mut r, &e);
+        let a = get_audios(&r);
+        assert_eq!(a.len(), 1);
+        assert_eq!(a[0].sample_rate, 44100);
+    }
+
+    #[test]
+    fn audio_text_only_restores_session() {
+        // Text-only follow-up: incoming has no audio; restore from session.
+        let e = entry(vec![], vec![audio(16000)], vec![], 0, 0, 1);
+        let mut r = req(vec![], vec![], vec![]);
+        splice_session_into_request(&mut r, &e);
+        let a = get_audios(&r);
+        assert_eq!(a.len(), 1);
+        assert_eq!(a[0].sample_rate, 16000);
+    }
+
+    // ---- Images ----
+
+    #[test]
+    fn image_new_user_keeps_tool_tail() {
+        // Session: [user_img(red), tool_img(green)], user_count=1.
+        // Incoming: [user_img2(blue)].
+        // Expected: [blue (new user), green (tool preserved)].
+        let e = entry(
+            vec![image_rgb(255, 0, 0), image_rgb(0, 255, 0)],
+            vec![],
+            vec![],
+            1,
+            0,
+            0,
+        );
+        let mut r = req(vec![image_rgb(0, 0, 255)], vec![], vec![]);
+        splice_session_into_request(&mut r, &e);
+        let imgs = get_images(&r);
+        assert_eq!(imgs.len(), 2);
+        assert_eq!(px(&imgs[0]), [0, 0, 255]);
+        assert_eq!(px(&imgs[1]), [0, 255, 0]);
+    }
+
+    #[test]
+    fn image_text_only_restores_all() {
+        // Text-only follow-up: restore all stored images (user + tool).
+        let e = entry(
+            vec![image_rgb(255, 0, 0), image_rgb(0, 255, 0)],
+            vec![],
+            vec![],
+            1,
+            0,
+            0,
+        );
+        let mut r = req(vec![], vec![], vec![]);
+        splice_session_into_request(&mut r, &e);
+        let imgs = get_images(&r);
+        assert_eq!(imgs.len(), 2);
+        assert_eq!(px(&imgs[0]), [255, 0, 0]);
+        assert_eq!(px(&imgs[1]), [0, 255, 0]);
+    }
+
+    #[test]
+    fn image_same_count_different_file_keeps_incoming() {
+        // Old code overwrote in this case; new code keeps incoming.
+        let e = entry(vec![image_rgb(255, 0, 0)], vec![], vec![], 1, 0, 0);
+        let mut r = req(vec![image_rgb(0, 0, 255)], vec![], vec![]);
+        splice_session_into_request(&mut r, &e);
+        let imgs = get_images(&r);
+        assert_eq!(imgs.len(), 1);
+        assert_eq!(px(&imgs[0]), [0, 0, 255]);
+    }
+
+    #[test]
+    fn image_no_tool_images_no_extra_appended() {
+        // Session has 2 user images, no tool images. Incoming has 1 new image.
+        // Expected: just the incoming image (no stale user images appended).
+        let e = entry(
+            vec![image_rgb(255, 0, 0), image_rgb(0, 255, 0)],
+            vec![],
+            vec![],
+            2,
+            0,
+            0,
+        );
+        let mut r = req(vec![image_rgb(0, 0, 255)], vec![], vec![]);
+        splice_session_into_request(&mut r, &e);
+        let imgs = get_images(&r);
+        assert_eq!(imgs.len(), 1);
+        assert_eq!(px(&imgs[0]), [0, 0, 255]);
+    }
+
+    // ---- Videos ----
+
+    #[test]
+    fn video_new_user_keeps_tool_tail() {
+        // Same boundary logic as images, verified for video.
+        let e = entry(vec![], vec![], vec![video(255), video(128)], 0, 1, 0);
+        let mut r = req(vec![], vec![], vec![video(64)]);
+        splice_session_into_request(&mut r, &e);
+        let vids = get_videos(&r);
+        assert_eq!(vids.len(), 2);
+        assert_eq!(px(&vids[0].frames[0]), [64, 0, 0]);
+        assert_eq!(px(&vids[1].frames[0]), [128, 0, 0]);
+    }
+
+    #[test]
+    fn video_text_only_restores_all() {
+        let e = entry(vec![], vec![], vec![video(255), video(128)], 0, 1, 0);
+        let mut r = req(vec![], vec![], vec![]);
+        splice_session_into_request(&mut r, &e);
+        let vids = get_videos(&r);
+        assert_eq!(vids.len(), 2);
+        assert_eq!(px(&vids[0].frames[0]), [255, 0, 0]);
+        assert_eq!(px(&vids[1].frames[0]), [128, 0, 0]);
     }
 }
 

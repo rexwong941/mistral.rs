@@ -140,6 +140,13 @@ pub(super) fn get_videos_mut(request: &mut NormalRequest) -> &mut Vec<crate::Vid
     }
 }
 
+pub(super) fn get_audios_mut(request: &mut NormalRequest) -> &mut Vec<crate::AudioInput> {
+    match &mut request.messages {
+        RequestMessage::MultimodalChat { audios, .. } => audios,
+        _ => unreachable!("must call upgrade_to_multimodal first"),
+    }
+}
+
 /// Append a tool response, routing images/video to the request's multimodal vecs when supported. Otherwise text-only with an error note.
 fn append_multimodal_tool_response(
     request: &mut NormalRequest,
@@ -222,13 +229,33 @@ async fn forward_passthrough(
 }
 
 /// Persist the conversation as-is. Refreshes file TTLs.
-fn save_session(engine: &Arc<Engine>, session_id: &str, visible_req: &NormalRequest) {
+fn save_session(
+    engine: &Arc<Engine>,
+    session_id: &str,
+    visible_req: &NormalRequest,
+    user_image_count: usize,
+    user_video_count: usize,
+    user_audio_count: usize,
+) {
     let messages = get_messages(visible_req).clone();
-    let (images, videos) = match &visible_req.messages {
-        RequestMessage::MultimodalChat { images, videos, .. } => (images.clone(), videos.clone()),
-        _ => (Vec::new(), Vec::new()),
+    let (images, audios, videos) = match &visible_req.messages {
+        RequestMessage::MultimodalChat {
+            images,
+            audios,
+            videos,
+            ..
+        } => (images.clone(), audios.clone(), videos.clone()),
+        _ => (Vec::new(), Vec::new(), Vec::new()),
     };
-    let entry = super::agentic_session::AgenticSessionEntry::new(messages, images, videos);
+    let entry = super::agentic_session::AgenticSessionEntry::new(
+        messages,
+        images,
+        videos,
+        audios,
+        user_image_count,
+        user_video_count,
+        user_audio_count,
+    );
     engine
         .session_store
         .lock()
@@ -786,6 +813,17 @@ pub(super) async fn agentic_loop(this: Arc<Engine>, mut request: NormalRequest) 
         .clone()
         .unwrap_or_else(|| uuid::Uuid::new_v4().to_string());
 
+    // Capture before splice so we know how many media items are from the user.
+    let (user_image_count, user_video_count, user_audio_count) = match &request.messages {
+        RequestMessage::MultimodalChat {
+            images,
+            videos,
+            audios,
+            ..
+        } => (images.len(), videos.len(), audios.len()),
+        _ => (0, 0, 0),
+    };
+
     {
         let mut store = this.session_store.lock().unwrap();
         let existing = if request.session_id.is_some() {
@@ -945,7 +983,14 @@ pub(super) async fn agentic_loop(this: Arc<Engine>, mut request: NormalRequest) 
                 };
 
                 if tc_opt.is_none() || round >= max_rounds {
-                    save_session(&this_clone, &session_id, &visible_req);
+                    save_session(
+                        &this_clone,
+                        &session_id,
+                        &visible_req,
+                        user_image_count,
+                        user_video_count,
+                        user_audio_count,
+                    );
                     let mut final_resp = done.clone();
                     final_resp.session_id = Some(session_id.clone());
                     let _ = user_sender.send(Response::Done(final_resp)).await;
@@ -976,7 +1021,14 @@ pub(super) async fn agentic_loop(this: Arc<Engine>, mut request: NormalRequest) 
                     ))
                 };
                 let Some((next_visible, complete_data, files)) = outcome else {
-                    save_session(&this_clone, &session_id, &visible_req);
+                    save_session(
+                        &this_clone,
+                        &session_id,
+                        &visible_req,
+                        user_image_count,
+                        user_video_count,
+                        user_audio_count,
+                    );
                     let mut final_resp = done.clone();
                     final_resp.session_id = Some(session_id.clone());
                     let _ = user_sender.send(Response::Done(final_resp)).await;
@@ -1034,7 +1086,14 @@ pub(super) async fn agentic_loop(this: Arc<Engine>, mut request: NormalRequest) 
 
                 let Some(choice) = last_choice else {
                     tracing::warn!("Engine closed without sending any chunks.");
-                    save_session(&this_clone, &session_id, &visible_req);
+                    save_session(
+                        &this_clone,
+                        &session_id,
+                        &visible_req,
+                        user_image_count,
+                        user_video_count,
+                        user_audio_count,
+                    );
                     break;
                 };
 
@@ -1052,7 +1111,14 @@ pub(super) async fn agentic_loop(this: Arc<Engine>, mut request: NormalRequest) 
                 };
 
                 if tc_opt.is_none() || round >= max_rounds {
-                    save_session(&this_clone, &session_id, &visible_req);
+                    save_session(
+                        &this_clone,
+                        &session_id,
+                        &visible_req,
+                        user_image_count,
+                        user_video_count,
+                        user_audio_count,
+                    );
                     if let Some(mut final_chunk) = held_final_chunk {
                         final_chunk.session_id = Some(session_id.clone());
                         let _ = user_sender.send(Response::Chunk(final_chunk)).await;
@@ -1084,7 +1150,14 @@ pub(super) async fn agentic_loop(this: Arc<Engine>, mut request: NormalRequest) 
                     ))
                 };
                 let Some((next_visible, complete_data, files)) = outcome else {
-                    save_session(&this_clone, &session_id, &visible_req);
+                    save_session(
+                        &this_clone,
+                        &session_id,
+                        &visible_req,
+                        user_image_count,
+                        user_video_count,
+                        user_audio_count,
+                    );
                     break;
                 };
 
