@@ -49,7 +49,9 @@ pub async fn append_chat_message(
         session_id: stats.session_id,
     });
     chat.tail = Some(msg_id);
-    fs::write(&path, serde_json::to_vec_pretty(&chat)?).await?;
+    let tmp = format!("{path}.tmp");
+    fs::write(&tmp, serde_json::to_vec_pretty(&chat)?).await?;
+    fs::rename(&tmp, &path).await?;
     Ok(())
 }
 
@@ -78,7 +80,9 @@ pub async fn edit_chat_message(
     }
     chat.tail = Some(message_id.to_string());
 
-    fs::write(&path, serde_json::to_vec_pretty(&chat)?).await?;
+    let tmp = format!("{path}.tmp");
+    fs::write(&tmp, serde_json::to_vec_pretty(&chat)?).await?;
+    fs::rename(&tmp, &path).await?;
     Ok(())
 }
 
@@ -88,7 +92,9 @@ pub async fn set_chat_tail(app: &Arc<AppState>, chat_id: &str, tail: Option<Stri
     let data = fs::read(&path).await?;
     let mut chat: ChatFile = serde_json::from_slice(&data)?;
     chat.tail = tail;
-    fs::write(&path, serde_json::to_vec_pretty(&chat)?).await?;
+    let tmp = format!("{path}.tmp");
+    fs::write(&tmp, serde_json::to_vec_pretty(&chat)?).await?;
+    fs::rename(&tmp, &path).await?;
     Ok(())
 }
 
