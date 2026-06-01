@@ -3,7 +3,7 @@
 use crate::attention::AttentionMask;
 use candle_core::{DType, Device, IndexOp, Result, Tensor, D};
 use candle_nn::Module;
-use mistralrs_quant::{NonZeroOp, QuantMethod, ShardedVarBuilder};
+use mistralrs_quant::{QuantMethod, ShardedVarBuilder};
 use std::sync::Arc;
 
 use crate::{
@@ -746,15 +746,8 @@ impl VisionTower {
             self.pooler
                 .forward(&hidden_states, &positions, &no_padding, Some(output_length))?;
 
-        // Strip any zero-weight output positions (shouldn't happen with
-        // well-aligned patches, but handle gracefully)
-        let mask_u8 = pool_mask.i(0)?.to_dtype(DType::U8)?;
-        let indices = mask_u8.nonzero()?.squeeze(1)?;
-        if indices.dim(0)? < output_length {
-            pooled.i(0)?.index_select(&indices, 0)
-        } else {
-            pooled.squeeze(0)
-        }
+        let _ = pool_mask;
+        pooled.squeeze(0)
     }
 
     pub fn forward(&self, pixel_values_list: &[Tensor]) -> Result<Tensor> {

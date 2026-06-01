@@ -340,7 +340,6 @@ impl InputsProcessor for Gemma4ImageProcessor {
         let has_images = input_seqs.iter().any(|seq| seq.has_images());
         let has_audios = input_seqs.iter().any(|seq| seq.has_audios());
         let has_videos = input_seqs.iter().any(|seq| seq.has_videos());
-
         let mut has_changed_prompt = false;
         let mut image_hashes_accum = Vec::new();
         let mut image_cached_tokens_accum = Vec::new();
@@ -411,8 +410,12 @@ impl InputsProcessor for Gemma4ImageProcessor {
                     let n_audio = audios.len();
                     let audio_ranges =
                         find_image_placeholder_ranges(seq.get_toks(), AUDIO_TOKEN_ID);
-                    let cached_audio_tokens =
-                        cached_tokens_for_ranges(seq.prefix_cache_len(), &audio_ranges);
+                    // token_offset is the prefix-cache trim point for non-paged caching;
+                    // ranges are relative to get_toks() which starts at token_offset.
+                    let cached_audio_tokens = cached_tokens_for_ranges(
+                        seq.prefix_cache_len().saturating_sub(seq.token_offset()),
+                        &audio_ranges,
+                    );
                     let seq_audio_hashes = seq.audio_hashes().unwrap_or(&[]);
                     if n_audio > 0 {
                         for idx in 0..n_audio {
@@ -561,8 +564,10 @@ impl InputsProcessor for Gemma4ImageProcessor {
                 // Per-sequence prefix cache trimming of pixel_values
                 let n_images = pixel_values.dim(0).unwrap_or(0);
                 let image_ranges = find_image_placeholder_ranges(seq.get_toks(), IMAGE_TOKEN_ID);
-                let cached_image_tokens =
-                    cached_tokens_for_ranges(seq.prefix_cache_len(), &image_ranges);
+                let cached_image_tokens = cached_tokens_for_ranges(
+                    seq.prefix_cache_len().saturating_sub(seq.token_offset()),
+                    &image_ranges,
+                );
                 let seq_image_hashes = seq.image_hashes().unwrap_or(&[]);
                 let image_sizes = image_sizes_all.unwrap_or_default();
                 for idx in 0..n_images {
@@ -695,8 +700,10 @@ impl InputsProcessor for Gemma4ImageProcessor {
                     // frame so the encoder cache can look up individual frames.
                     let video_ranges =
                         find_image_placeholder_ranges(seq.get_toks(), VIDEO_TOKEN_ID);
-                    let cached_video_tokens =
-                        cached_tokens_for_ranges(seq.prefix_cache_len(), &video_ranges);
+                    let cached_video_tokens = cached_tokens_for_ranges(
+                        seq.prefix_cache_len().saturating_sub(seq.token_offset()),
+                        &video_ranges,
+                    );
 
                     // Check if all video tokens are fully covered by prefix cache.
                     // If so, skip pushing pixel values (the KV cache already has them).
