@@ -118,8 +118,8 @@ class ChatStore {
 
   // ===== send/generate =====
 
-  async sendMessage(content: string, imageUrls?: string[], videoUrls?: string[]) {
-    if (!content.trim() && !imageUrls?.length && !videoUrls?.length) return;
+  async sendMessage(content: string, imageUrls?: string[], videoUrls?: string[], audioUrls?: string[]) {
+    if (!content.trim() && !imageUrls?.length && !videoUrls?.length && !audioUrls?.length) return;
     if (this.isStreaming) return;
 
     const model = modelStore.selectedModel;
@@ -142,6 +142,7 @@ class ChatStore {
       content,
       images: imageUrls,
       videos: videoUrls,
+      audios: audioUrls,
     };
     this.insertNode(userMsg);
 
@@ -153,6 +154,7 @@ class ChatStore {
           content,
           imageUrls,
           videoUrls,
+          audioUrls,
           undefined,
           undefined,
           undefined,
@@ -175,7 +177,7 @@ class ChatStore {
 
     for (const msg of this.messages) {
       if (msg.role === "system") continue;
-      const hasMedia = msg.images?.length || msg.videos?.length;
+      const hasMedia = msg.images?.length || msg.videos?.length || msg.audios?.length;
       if (hasMedia) {
         const contentParts: ChatCompletionMessage["content"] = [
           { type: "text", text: msg.content },
@@ -193,6 +195,14 @@ class ChatStore {
             (contentParts as Array<{ type: string; video_url?: { url: string } }>).push({
               type: "video_url",
               video_url: { url },
+            });
+          }
+        }
+        if (msg.audios?.length) {
+          for (const url of msg.audios) {
+            (contentParts as Array<{ type: string; audio_url?: { url: string } }>).push({
+              type: "audio_url",
+              audio_url: { url },
             });
           }
         }
@@ -441,6 +451,7 @@ class ChatStore {
             fullContent,
             undefined,
             undefined,
+            undefined,
             assistantMsg.blocks,
             assistantMsg.finishReason ?? undefined,
             { elapsed_ms: elapsedMs, ttft_ms: ttftMs, tokens, model, session_id: sessionId },
@@ -619,6 +630,7 @@ class ChatStore {
         content: m.content,
         images: m.images,
         videos: m.videos,
+        audios: m.audios,
         blocks: m.blocks,
         finishReason: m.finish_reason,
         elapsedMs: m.elapsed_ms,

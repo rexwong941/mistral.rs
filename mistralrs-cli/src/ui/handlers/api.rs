@@ -519,6 +519,8 @@ pub struct AppendMessageRequest {
     #[serde(default)]
     pub videos: Option<Vec<String>>,
     #[serde(default)]
+    pub audios: Option<Vec<String>>,
+    #[serde(default)]
     pub blocks: Option<serde_json::Value>,
     #[serde(default)]
     pub finish_reason: Option<String>,
@@ -547,6 +549,7 @@ pub async fn append_message(
         &req.content,
         req.images,
         req.videos,
+        req.audios,
         req.blocks,
         req.finish_reason,
         crate::ui::handlers::api::MessageStats {

@@ -11,10 +11,21 @@
 
   let sibInfo = $derived(chatStore.siblingInfo(message.id));
 
+  function displayMediaUrl(url: string) {
+    if (/^(https?:|data:|blob:)/.test(url)) return url;
+
+    const match = url.match(/(?:^|[/\\])(uploads[/\\][^/\\]+)$/);
+    if (!match) return url;
+
+    const base = document.querySelector("base")?.getAttribute("href") ?? "/ui/";
+    return `${base}${match[1].replace(/\\/g, "/")}`;
+  }
+
   function downloadFile(url: string, fallbackName: string) {
     const a = document.createElement("a");
-    a.href = url;
-    const fromUrl = url.split("/").pop()?.split("?")[0];
+    const href = displayMediaUrl(url);
+    a.href = href;
+    const fromUrl = href.split("/").pop()?.split("?")[0];
     a.download = fromUrl || fallbackName;
     document.body.appendChild(a);
     a.click();
@@ -102,9 +113,10 @@
     {#if message.images?.length}
       <div class="mb-2 flex flex-wrap gap-2">
         {#each message.images as img, i}
+          {@const imgSrc = displayMediaUrl(img)}
           <div class="group relative">
             <img
-              src={img}
+              src={imgSrc}
               alt="Attached"
               class="max-h-40 rounded-lg object-contain"
             />
@@ -128,16 +140,17 @@
       <div class="mb-2 flex flex-wrap gap-2">
         {#each message.videos as vid, i}
           {@const isGif = vid.toLowerCase().endsWith(".gif")}
+          {@const vidSrc = displayMediaUrl(vid)}
           <div class="group relative">
             {#if isGif}
               <img
-                src={vid}
+                src={vidSrc}
                 alt="GIF {i + 1}"
                 class="max-h-48 rounded-lg"
               />
             {:else}
               <video
-                src={vid}
+                src={vidSrc}
                 autoplay
                 loop
                 muted
@@ -150,6 +163,27 @@
               onclick={() => downloadFile(vid, isGif ? `video-${i + 1}.gif` : `video-${i + 1}.mp4`)}
               title={isGif ? "Download GIF" : "Download video"}
               aria-label={isGif ? "Download GIF" : "Download video"}
+            >
+              <svg class="h-3.5 w-3.5" fill="none" stroke="currentColor" viewBox="0 0 24 24">
+                <path stroke-linecap="round" stroke-linejoin="round" stroke-width="2" d="M4 16v1a3 3 0 003 3h10a3 3 0 003-3v-1m-4-4l-4 4m0 0l-4-4m4 4V4" />
+              </svg>
+            </button>
+          </div>
+        {/each}
+      </div>
+    {/if}
+
+    {#if message.audios?.length}
+      <div class="mb-2 flex flex-col gap-2">
+        {#each message.audios as audio, i}
+          {@const audioSrc = displayMediaUrl(audio)}
+          <div class="group relative rounded-lg border border-blue-400/30 bg-blue-500/20 p-2">
+            <audio src={audioSrc} controls class="w-full max-w-80"></audio>
+            <button
+              class="absolute right-1 top-1 rounded-md bg-black/60 p-1 text-white opacity-0 transition-opacity hover:bg-black/80 group-hover:opacity-100"
+              onclick={() => downloadFile(audio, `audio-${i + 1}.wav`)}
+              title="Download audio"
+              aria-label="Download audio"
             >
               <svg class="h-3.5 w-3.5" fill="none" stroke="currentColor" viewBox="0 0 24 24">
                 <path stroke-linecap="round" stroke-linejoin="round" stroke-width="2" d="M4 16v1a3 3 0 003 3h10a3 3 0 003-3v-1m-4-4l-4 4m0 0l-4-4m4 4V4" />

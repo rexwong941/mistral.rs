@@ -7,6 +7,7 @@
   let inputValue = $state("");
   let pendingImages = $state<{ file: File; url: string; uploadedUrl?: string }[]>([]);
   let pendingVideos = $state<{ file: File; url: string; uploadedUrl?: string }[]>([]);
+  let pendingAudios = $state<{ file: File; url: string; uploadedUrl?: string }[]>([]);
   let isDragging = $state(false);
 
   function autoResize() {
@@ -18,7 +19,7 @@
   async function handleSend() {
     if (chatStore.isStreaming) return;
     const content = inputValue.trim();
-    if (!content && !pendingImages.length && !pendingVideos.length) return;
+    if (!content && !pendingImages.length && !pendingVideos.length && !pendingAudios.length) return;
 
     // Upload pending images
     const imageUrls: string[] = [];
@@ -26,7 +27,7 @@
       if (!img.uploadedUrl) {
         try {
           const result = await api.uploadImage(img.file);
-          img.uploadedUrl = result.url;
+          img.uploadedUrl = result.path;
         } catch (e) {
           console.error("Upload failed:", e);
           continue;
@@ -43,7 +44,7 @@
       if (!vid.uploadedUrl) {
         try {
           const result = await api.uploadVideo(vid.file);
-          vid.uploadedUrl = result.url;
+          vid.uploadedUrl = result.path;
         } catch (e) {
           console.error("Video upload failed:", e);
           continue;
@@ -54,9 +55,26 @@
       }
     }
 
+    const audioUrls: string[] = [];
+    for (const audio of pendingAudios) {
+      if (!audio.uploadedUrl) {
+        try {
+          const result = await api.uploadAudio(audio.file);
+          audio.uploadedUrl = result.path;
+        } catch (e) {
+          console.error("Audio upload failed:", e);
+          continue;
+        }
+      }
+      if (audio.uploadedUrl) {
+        audioUrls.push(audio.uploadedUrl);
+      }
+    }
+
     inputValue = "";
     pendingImages = [];
     pendingVideos = [];
+    pendingAudios = [];
     if (textareaEl) {
       textareaEl.style.height = "auto";
     }
@@ -65,6 +83,7 @@
       content,
       imageUrls.length ? imageUrls : undefined,
       videoUrls.length ? videoUrls : undefined,
+      audioUrls.length ? audioUrls : undefined,
     );
   }
 
@@ -96,11 +115,8 @@
       const url = URL.createObjectURL(file);
       pendingImages = [...pendingImages, { file, url }];
     } else if (file.type.startsWith("audio/")) {
-      try {
-        await api.uploadAudio(file);
-      } catch (e) {
-        console.error("Audio upload failed:", e);
-      }
+      const url = URL.createObjectURL(file);
+      pendingAudios = [...pendingAudios, { file, url }];
     } else {
       try {
         await api.uploadText(file);
@@ -118,6 +134,11 @@
   function removeVideo(index: number) {
     URL.revokeObjectURL(pendingVideos[index].url);
     pendingVideos = pendingVideos.filter((_, i) => i !== index);
+  }
+
+  function removeAudio(index: number) {
+    URL.revokeObjectURL(pendingAudios[index].url);
+    pendingAudios = pendingAudios.filter((_, i) => i !== index);
   }
 
   function handleDragOver(e: DragEvent) {
@@ -149,7 +170,7 @@
 >
   <div class="mx-auto max-w-3xl">
     <!-- Media previews -->
-    {#if pendingImages.length > 0 || pendingVideos.length > 0}
+    {#if pendingImages.length > 0 || pendingVideos.length > 0 || pendingAudios.length > 0}
       <div class="mb-2 flex flex-wrap gap-2">
         {#each pendingImages as img, i}
           <div class="relative h-16 w-16 overflow-hidden rounded-lg border border-gray-200 dark:border-gray-700">
@@ -178,6 +199,21 @@
               class="absolute right-0 top-0 rounded-bl bg-black/60 p-0.5 text-white hover:bg-black/80"
               onclick={() => removeVideo(i)}
               aria-label="Remove video"
+            >
+              <svg class="h-3 w-3" fill="none" stroke="currentColor" viewBox="0 0 24 24">
+                <path stroke-linecap="round" stroke-linejoin="round" stroke-width="2" d="M6 18L18 6M6 6l12 12" />
+              </svg>
+            </button>
+          </div>
+        {/each}
+        {#each pendingAudios as audio, i}
+          <div class="relative flex min-h-16 w-48 flex-col justify-end overflow-hidden rounded-lg border border-gray-200 bg-gray-50 p-2 dark:border-gray-700 dark:bg-gray-800">
+            <div class="mb-1 truncate pr-5 text-[10px] text-gray-500 dark:text-gray-400">{audio.file.name}</div>
+            <audio src={audio.url} controls class="h-7 w-full"></audio>
+            <button
+              class="absolute right-0 top-0 rounded-bl bg-black/60 p-0.5 text-white hover:bg-black/80"
+              onclick={() => removeAudio(i)}
+              aria-label="Remove audio"
             >
               <svg class="h-3 w-3" fill="none" stroke="currentColor" viewBox="0 0 24 24">
                 <path stroke-linecap="round" stroke-linejoin="round" stroke-width="2" d="M6 18L18 6M6 6l12 12" />
@@ -241,7 +277,7 @@
       {:else}
         <button
           onclick={handleSend}
-          disabled={!modelStore.selectedModel || (!inputValue.trim() && !pendingImages.length)}
+          disabled={!modelStore.selectedModel || (!inputValue.trim() && !pendingImages.length && !pendingVideos.length && !pendingAudios.length)}
           class="shrink-0 rounded-xl bg-blue-600 p-2.5 text-white transition-colors hover:bg-blue-700 disabled:opacity-40 disabled:hover:bg-blue-600"
           title="Send message"
         >
