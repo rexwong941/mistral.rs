@@ -573,6 +573,7 @@ impl From<CodeExecutionConfig> for mistralrs_core::CodeExecutionConfig {
             python_path: cfg.python_path.unwrap_or(default.python_path),
             timeout_secs: cfg.timeout_secs.unwrap_or(default.timeout_secs),
             working_directory: cfg.working_directory.or(default.working_directory),
+            uploads_dir: None,
             sandbox_policy: cfg.sandbox_policy.map(Into::into),
             permission: cfg.permission.unwrap_or(default.permission),
             approval_callback,

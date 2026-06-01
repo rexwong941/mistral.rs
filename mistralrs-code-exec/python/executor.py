@@ -19,6 +19,7 @@ Features:
 
 import sys
 import os
+import glob
 import json
 import io
 import ast
@@ -87,7 +88,6 @@ try:
         """Intercept plt.show() to capture all open figures."""
         for fig_num in _plt.get_fignums():
             _capture_single_figure(_plt.figure(fig_num))
-        return _orig_show(*args, **kwargs)
 
     def _hooked_animation_save(self, *args, **kwargs):
         """Intercept Animation.save to capture frames as video."""
@@ -451,6 +451,21 @@ for line in iter(sys.stdin.readline, ""):
     if msg_type == "execute":
         start = time.time()
         outputs_decl = msg.get("outputs") or []
+
+        # Inject uploaded image paths so model code can do cv2.imread(_images[0]) etc.
+        # Always use absolute paths so they survive any os.chdir() in user code.
+        _uploads_abs = os.path.join(work_dir, "uploads")
+        if os.path.isdir(_uploads_abs):
+            _exts = ("*.jpg", "*.jpeg", "*.png", "*.gif", "*.webp", "*.bmp", "*.tiff", "*.tif")
+            _found = []
+            for _pat in _exts:
+                _found.extend(glob.glob(os.path.join(_uploads_abs, _pat)))
+            namespace["_images"] = sorted(_found)
+            namespace["_uploads_dir"] = _uploads_abs
+        else:
+            namespace.setdefault("_images", [])
+            namespace.setdefault("_uploads_dir", None)
+
         try:
             result = execute_code(msg["code"])
         except KeyboardInterrupt:

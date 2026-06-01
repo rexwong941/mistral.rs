@@ -58,6 +58,9 @@ pub struct CodeExecutionConfig {
     /// If `None`, a temp dir is created. Otherwise this is the cwd for the model's code.
     #[serde(default)]
     pub working_directory: Option<PathBuf>,
+    /// If set, symlinked into each executor workdir as `uploads/` so model code can read user-uploaded files.
+    #[serde(default)]
+    pub uploads_dir: Option<PathBuf>,
     /// OS-level sandbox policy. `Some(policy)` enables the platform sandbox
     /// (Linux/macOS) with the given limits; `None` disables it entirely
     /// (NullSandbox). The CLI/server layer is responsible for choosing.
@@ -172,6 +175,7 @@ impl Default for CodeExecutionConfig {
             python_path: default_python_path(),
             timeout_secs: default_timeout_secs(),
             working_directory: None,
+            uploads_dir: None,
             sandbox_policy: None,
             permission: CodeExecutionPermission::Auto,
             approval_callback: None,
@@ -198,6 +202,7 @@ struct SpawnCtx {
     executor_script: PathBuf,
     timeout: Duration,
     working_directory: Option<PathBuf>,
+    uploads_dir: Option<PathBuf>,
     sandbox: Arc<dyn Sandbox>,
     sandbox_policy: SandboxPolicy,
     permission: CodeExecutionPermission,
@@ -219,6 +224,7 @@ impl SpawnCtx {
             &self.executor_script,
             self.timeout,
             self.working_directory.as_deref(),
+            self.uploads_dir.as_deref(),
             Arc::clone(&self.sandbox),
             self.sandbox_policy.clone(),
         )
@@ -423,6 +429,7 @@ impl CodeExecutionManager {
             executor_script: self.executor_script.clone(),
             timeout: Duration::from_secs(self.config.timeout_secs),
             working_directory: self.config.working_directory.clone(),
+            uploads_dir: self.config.uploads_dir.clone(),
             sandbox: Arc::clone(&self.sandbox),
             sandbox_policy: self.sandbox_policy.clone(),
             permission: self.config.permission,

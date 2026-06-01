@@ -20,7 +20,7 @@ use crate::ui::utils::get_cache_dir;
 mod chat;
 mod handlers;
 mod types;
-mod utils;
+pub(crate) mod utils;
 
 static STATIC_DIR: Dir = include_dir!("$CARGO_MANIFEST_DIR/static");
 

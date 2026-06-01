@@ -50,6 +50,7 @@ impl PythonSession {
         executor_script: &Path,
         timeout: Duration,
         working_directory: Option<&Path>,
+        uploads_dir: Option<&Path>,
         sandbox: Arc<dyn Sandbox>,
         sandbox_policy: SandboxPolicy,
     ) -> anyhow::Result<Self> {
@@ -64,6 +65,27 @@ impl PythonSession {
             dir.into_path()
         };
         tracing::debug!("code execution session workdir: {}", work_dir.display());
+
+        let mut sandbox_policy = sandbox_policy;
+
+        // Symlink uploads dir so model code can access user-uploaded files via ./uploads/
+        if let Some(uploads) = uploads_dir {
+            if uploads.exists() {
+                let link = work_dir.join("uploads");
+                if !link.exists() {
+                    #[cfg(unix)]
+                    let _ = std::os::unix::fs::symlink(uploads, &link);
+                }
+                // Allow sandbox to read through the symlink's real target
+                if !sandbox_policy
+                    .extra_fs_read
+                    .contains(&uploads.to_path_buf())
+                {
+                    sandbox_policy.extra_fs_read.push(uploads.to_path_buf());
+                }
+            }
+        }
+
         let python_path = python_path.to_path_buf();
         let executor_script = executor_script.to_path_buf();
 

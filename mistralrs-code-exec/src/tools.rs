@@ -57,7 +57,7 @@ pub fn build_execute_python_tool(
     };
 
     let pil_desc = if supports_vision {
-        "- **PIL Images**: If the last expression is a PIL Image, it is captured as a PNG image and sent to you as a visible image."
+        "- **PIL Images**: If the last expression is a PIL Image, it is captured as a PNG image and sent to you as a visible image. **IMPORTANT**: To display a PIL image, you MUST return it as the last expression (bare `image` on the last line). Calling only `image.save(...)` writes to disk but does NOT display it. To display an image loaded or modified with PIL, end your code with just `image` (the variable name)."
     } else {
         "- **PIL Images**: If the last expression is a PIL Image, it is captured as a PNG and saved to the working directory."
     };
@@ -100,6 +100,18 @@ pub fn build_execute_python_tool(
 ## Important Notes
 - The user CANNOT see stdout/stderr from your code. You must relay any important information (file paths, results, errors) in your response text.
 - The code must be pure Python. Do NOT use LaTeX syntax: write `<=`, `>=`, `!=`, `*` instead of `\le`, `\ge`, `\ne`, `\times`/`\cdot`; write `**0.5` / `**N` or `math.sqrt(...)` / `math.pow(...)` instead of `\sqrt`, `x^N`; write `(a)/(b)` instead of `\frac{{a}}{{b}}`; write `math.pi`, `math.inf` instead of `\pi`, `\infty`. If you do emit LaTeX, you'll get a `SyntaxError` back; rewrite in Python and retry.
+
+## Native Multimodal Capabilities
+Audio files, images, and videos shared in this conversation are ALREADY processed by your built-in encoder — you can directly transcribe audio, describe images, and analyze video WITHOUT using any tools or Python code. Use Python only for tasks that genuinely require computation (data processing, visualisation, math, etc.). Do NOT attempt to transcribe audio or describe images via Python.
+
+## User-Uploaded Files
+If the user uploaded images in this conversation, they are pre-populated in the `_images` variable (a list of absolute paths, e.g. `["/path/to/uploads/photo.jpg"]`). Use these directly — do NOT try to guess or hardcode filenames. Example:
+```python
+import cv2
+img = cv2.imread(_images[0])  # first uploaded image
+```
+The raw uploads directory is also at `_uploads_dir` (absolute path, or `None` if no uploads exist).
+Audio files are NOT in `_images` — they are handled natively by your audio encoder, not through Python.
 
 ## Restrictions
 - Package installation (pip install) is **disabled**.

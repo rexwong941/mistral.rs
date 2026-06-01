@@ -19,6 +19,7 @@ use crate::args::{
     QuantizationOptions, RuntimeOptions, SandboxMode, SandboxOptions, ServerOptions,
 };
 use crate::ui::build_ui_router;
+use crate::ui::utils::get_cache_dir;
 
 /// Run the HTTP server with the specified model
 #[allow(clippy::too_many_arguments)]
@@ -725,6 +726,7 @@ pub(crate) fn build_code_exec_config(
         config.timeout_secs = timeout;
     }
     config.working_directory = runtime.code_exec_workdir.clone();
+    config.uploads_dir = Some(get_cache_dir().join("uploads"));
     config.sandbox_policy = sandbox_policy;
     Some(config)
 }

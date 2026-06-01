@@ -126,6 +126,9 @@ pub struct CodeExecutionConfig {
     /// If `None`, a temp dir is created. Otherwise this is the cwd for the model's code.
     #[serde(default)]
     pub working_directory: Option<std::path::PathBuf>,
+    /// If set, symlinked into each executor workdir as `uploads/` for user-uploaded file access.
+    #[serde(default)]
+    pub uploads_dir: Option<std::path::PathBuf>,
     /// OS-level sandbox policy. `Some(policy)` enables the platform sandbox
     /// (Linux/macOS) with the given limits; `None` disables it entirely.
     /// The CLI/server layer is responsible for choosing.
@@ -258,6 +261,7 @@ impl Default for CodeExecutionConfig {
             python_path: default_python_path(),
             timeout_secs: default_timeout_secs(),
             working_directory: None,
+            uploads_dir: None,
             sandbox_policy: None,
             permission: CodeExecutionPermission::Auto,
             approval_callback: None,
@@ -924,6 +928,7 @@ impl MistralRs {
                 python_path: code_exec_cfg.python_path.clone(),
                 timeout_secs: code_exec_cfg.timeout_secs,
                 working_directory: code_exec_cfg.working_directory.clone(),
+                uploads_dir: code_exec_cfg.uploads_dir.clone(),
                 sandbox_policy: code_exec_cfg.sandbox_policy.clone(),
                 permission: match code_exec_cfg.permission {
                     CodeExecutionPermission::Auto => {
